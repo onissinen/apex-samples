@@ -1,0 +1,98 @@
+# Apex Python JDBC Trade Analytics Sample
+
+This sample shows how to retrieve trade data from an Apex JDBC Server into Python and calculate trade-volume statistics with pandas. It uses JayDeBeApi to call the JDBC driver, converts JDBC result values into Python values, and stores decimal columns in a PyArrow-backed pandas DataFrame to avoid converting them to binary floating point.
+
+The sample is intended as a code sample and as a starting point. You will need access to an Apex environment and its JDBC driver.
+
+## What it does
+
+The script calls the `Trade` JDBC procedure for EUR trades, reads the returned column metadata and rows, and filters the results to repo trades (`Type == "REP"`) in EUR. It then prints:
+
+- Daily start-cash totals for the last 10 days, including today. Days without trades are shown as zero.
+- Monthly start-cash totals for the last 10 months, including the current month. Months without trades are shown as zero.
+- The 10 dates with the highest daily volume across the returned data.
+- The 10 months with the highest monthly volume across the returned data.
+- The 10 counterparties with the highest total start cash across the returned data.
+
+The recent daily and monthly lists are newest first. The top-10 lists are highest volume first. Top-10 calculations use all rows returned by the query, while the recent lists cover only the configured date windows.
+
+## Requirements
+
+The versions below are the versions used for the example:
+
+- Windows 11
+- Python 3.14
+- Java 17 runtime
+- Apex JDBC Server access
+- Apex JDBC driver compatible with your Apex installation and Java runtime
+- JayDeBeApi 1.2.3
+- JPype1 1.7.1
+- PyArrow 24.0.0
+- pandas 3.0.3
+
+Check your organisation's Apex setup guidance for the appropriate JDBC driver and connection details.
+
+## Installation
+
+Save the script as `jdbcquery_repostats_sample.py` in your project directory.
+
+Create and activate a virtual environment, then install the Python packages:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install JayDeBeApi==1.2.3 JPype1==1.7.1 pyarrow==24.0.0 pandas==3.0.3
+```
+
+## Configure the connection
+
+In `jdbcquery_repostats_sample.py`, update the connection arguments in `main()`:
+
+```python
+conn = create_database_connection(
+    'servername',
+    '12345',
+    'username',
+    'password',
+    '/path/to/jdbcdriver/JDBCDriver-10.5-jdk17-with-dependencies.jar'
+)
+```
+
+Set these values for your environment:
+
+- Host name or IP address of the Apex JDBC Server
+- JDBC Server port
+- Apex user name and password
+- Full path to the Apex JDBC driver JAR
+
+Do not commit real credentials, proprietary driver JARs, or production data to a public repository. For a shared version of the script, consider reading credentials from environment variables instead of placing them directly in the source.
+
+The example query sets the currency parameter to `EUR` and uses `<all>` for the other trade filters. Confirm the procedure parameters and flag meanings for your Apex installation before running it.
+
+## Run
+
+From the directory containing the script, run:
+
+```powershell
+python jdbcquery_repostats_sample.py
+```
+
+The script prints progress messages and the calculated statistics to the console. It does not write the results to a file.
+
+## Data and column assumptions
+
+The returned data must include the columns `Type`, `Ccy`, `StartDate`, `StartCash`, and `Counterparty`. The calculation uses `REP` as the repo trade type and groups the amount in `StartCash`.
+
+The script parses Apex-formatted numeric strings into Python `Decimal` values and uses a PyArrow `decimal128(38, scale)` type for those DataFrame columns. This preserves decimal arithmetic within the type's 38-digit precision limit. Output amounts are rounded to two decimal places using half-up rounding.
+
+The example data shown with the article is simulated and is not real or historical trading data.
+
+## Troubleshooting
+
+- **JDBC driver or JVM fails to load:** Confirm that Java is installed and that the driver JAR matches your Apex version and Java runtime.
+- **Connection fails:** Check the host, port, credentials, network access, and that the Apex JDBC Server is running.
+- **Column error during analysis:** Confirm that the Trade procedure returns the expected column names, including the columns listed above.
+
+## License
+
+See the repository's `LICENSE` file for the terms that apply to this sample.
