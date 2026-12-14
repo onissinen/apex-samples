@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Apex trades</title>
+<link rel="icon" href="data:,">  <!-- no favicon: stops the browser requesting /favicon.ico -->
+<script src="/static/ag-grid/ag-grid-community.min.js"></script>  <!-- ag-Grid Community 36.3.0, MIT -->
+<style>
+  html, body { margin: 0; height: 100%; font: 12px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #bar { padding: 4px 8px; display: flex; gap: 14px; align-items: center; border-bottom: 1px solid #ddd; }
+  #state { font-weight: 600; }
+  #state.ok { color: #1a7f37; } #state.bad { color: #c62828; }
+  #grid { flex: 1; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span id="state">connecting…</span>
+  <span id="rows"></span>
+  <span id="updated"></span>
+  <span id="err"></span>
+</div>
+<div id="grid"></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+// Decimal values arrive as exact strings ("-1234.5"). Group the digits as text
+// instead of converting to a float, so large notionals display exactly.
+function fmtDecimal(s) {
+  if (s == null) return "";
+  const neg = s[0] === "-", body = neg ? s.slice(1) : s, dot = body.indexOf(".");
+  const int = dot < 0 ? body : body.slice(0, dot), frac = dot < 0 ? "" : body.slice(dot);
+  return (neg ? "-" : "") + int.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + frac;
+}
+const num = v => (v == null ? null : Number(v));
+const cmpNum = (a, b) => (a == null) - (b == null) || num(a) - num(b);
+
+function colDef(c, i) {
+  const base = { headerName: c.name, colId: c.name, field: String(i) };   // rows are arrays
+  switch (c.type) {
+    case "decimal": return { ...base, cellDataType: false, type: "rightAligned",
+                             valueFormatter: p => fmtDecimal(p.value), comparator: cmpNum,
+                             filter: "agNumberColumnFilter",
+                             filterValueGetter: p => num(p.data[i]) };
+    case "int":     return { ...base, cellDataType: "number", type: "rightAligned",
+                             filter: "agNumberColumnFilter" };
+    case "bool":    return { ...base, cellDataType: "boolean" };
+    default:        return { ...base, cellDataType: "text" };   // str, date (ISO text sorts correctly)
+  }
+}
+
+let keyIdx = -1, seq = -1, ws = null, retryMs = 500;
+
+// Compact look: ag-Grid's default theme (Quartz) with 12px text, half the usual
+// padding and shorter rows, so more trades fit on screen.
+const compactTheme = agGrid.themeQuartz.withParams({
+  fontSize: 12,
+  headerFontSize: 12,
+  spacing: 4,                      // base unit for paddings; the default is 8
+  rowHeight: 22,
+  headerHeight: 26,
+  cellHorizontalPaddingScale: 0.8,
+  wrapperBorderRadius: 0,
+});
+
+const grid = agGrid.createGrid($("grid"), {
+  theme: compactTheme,
+  autoSizeStrategy: { type: "fitCellContents" },   // columns as wide as their content, not 200px each
+  columnDefs: [],
+  rowData: [],
+  getRowId: p => String(p.data[keyIdx]),
+  defaultColDef: { sortable: true, filter: true, resizable: true, enableCellChangeFlash: true },
+  asyncTransactionWaitMillis: 50,          // batch bursts of deltas into one render
+  maintainColumnOrder: true,
+});
+
+function onSnap(m) {
+  seq = m.seq;
+  keyIdx = m.cols.findIndex(c => c.name === m.key);
+  grid.setGridOption("columnDefs", m.cols.map(colDef));
+  grid.setGridOption("rowData", m.rows);
+}
+
+function onDelta(m) {
+  if (m.seq !== seq + 1) {                 // missed a frame: resync via a fresh snapshot
+    console.warn(`seq gap ${seq} -> ${m.seq}, reconnecting`);
+    ws.close();
+    return;
+  }
+  seq = m.seq;
+  const add = [], update = [];
+  for (const r of m.up) (grid.getRowNode(String(r[keyIdx])) ? update : add).push(r);
+  const remove = m.del.map(k => { const row = []; row[keyIdx] = k; return row; });
+  grid.applyTransactionAsync({ add, update, remove });
+}
+
+function onStatus(m) {
+  $("state").textContent = m.ok ? "live" : "disconnected";
+  $("state").className = m.ok ? "ok" : "bad";
+  $("err").textContent = m.err || "";
+}
+
+const decoder = new TextDecoder();
+
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { retryMs = 500; };
+  ws.onmessage = e => {
+    const m = JSON.parse(decoder.decode(e.data));
+    if (m.t === "snap") onSnap(m);
+    else if (m.t === "delta") onDelta(m);
+    else if (m.t === "status") onStatus(m);
+    if (m.t !== "status") {
+      $("updated").textContent = "updated " + new Date().toLocaleTimeString();
+    }
+  };
+  ws.onclose = () => {
+    onStatus({ ok: false, err: "disconnected, retrying…" });
+    setTimeout(connect, retryMs);
+    retryMs = Math.min(retryMs * 2, 10000);
+  };
+}
+
+grid.addEventListener("modelUpdated", () => { $("rows").textContent = grid.getDisplayedRowCount() + " rows"; });
+connect();
+</script>
+</body>
+</html>
